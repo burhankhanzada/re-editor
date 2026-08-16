@@ -2089,15 +2089,54 @@ class _CodeLineEditingControllerDelegate implements CodeLineEditingController {
 
   late CodeLineEditingController _delegate;
   final List<ui.VoidCallback> _listeners = [];
+  CodeLineEditingController? _attached;
+  bool _disposed = false;
 
   CodeLineEditingController get delegate => _delegate;
 
   set delegate(CodeLineEditingController value) {
-    for (final listener in _listeners) {
+    final CodeLineEditingController? previous = _attached;
+    if (identical(previous, value)) {
+      return;
+    }
+    for (final ui.VoidCallback listener in _listeners) {
+      // Off the old one as well as onto the new one. Left attached, a replaced
+      // controller goes on driving this editor for as long as anything holds
+      // it, so an editor showing one file rebuilds when another is typed into.
+      previous?.removeListener(listener);
       value.addListener(listener);
     }
     _delegate = value;
-    notifyListeners();
+    _attached = value;
+    _notifyAfterBuild();
+  }
+
+  /// Announces the new delegate, but never in the middle of a build.
+  ///
+  /// This setter is called from `CodeEditor`'s `initState` and its
+  /// `didUpdateWidget`, and both of those run inside the build phase. Listeners
+  /// here are widgets — every `_CodeEditable` is one — so notifying from within
+  /// them calls `markNeedsBuild()` while the framework is building, which is an
+  /// error unless the widget marked happens to sit under whatever is being
+  /// built at that moment. Another editor on the same controller does not: one
+  /// mounting in a tab while another sits offstage in a different subtree threw
+  /// "setState() or markNeedsBuild() called during build" on every open.
+  ///
+  /// The end of the frame is soon enough. Nothing here has changed the text —
+  /// only which controller this stands in for — and the editor that caused the
+  /// swap is being rebuilt by the same pass anyway.
+  void _notifyAfterBuild() {
+    final SchedulerBinding binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase != SchedulerPhase.persistentCallbacks) {
+      notifyListeners();
+      return;
+    }
+    binding.addPostFrameCallback((_) {
+      if (_disposed) {
+        return;
+      }
+      notifyListeners();
+    });
   }
 
   @override
@@ -2260,6 +2299,7 @@ class _CodeLineEditingControllerDelegate implements CodeLineEditingController {
 
   @override
   void dispose() {
+    _disposed = true;
     _listeners.clear();
     _delegate.dispose();
   }

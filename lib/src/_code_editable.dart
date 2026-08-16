@@ -443,6 +443,7 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
 class _CodeCursorBlinkController extends ValueNotifier<bool> {
 
   Timer? _timer;
+  bool _disposed = false;
 
   _CodeCursorBlinkController() : super(false);
 
@@ -454,6 +455,11 @@ class _CodeCursorBlinkController extends ValueNotifier<bool> {
     if (kIsAndroid || kIsIOS) {
       // Wait selection position to update
       Future.delayed(const Duration(milliseconds: 100), () {
+        // The editor can be gone by now — a tab closed while its cursor was
+        // about to blink — and a disposed notifier throws when written to.
+        if (_disposed) {
+          return;
+        }
         value = true;
       });
     } else {
@@ -476,6 +482,7 @@ class _CodeCursorBlinkController extends ValueNotifier<bool> {
 
   @override
   void dispose() {
+    _disposed = true;
     stopBlink();
     super.dispose();
   }
